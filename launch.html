@@ -3,10 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Launches — ISA</title>
+  <title>Launch — ISA</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="shared.css?v=6">
   <link rel="stylesheet" href="launches.css?v=2">
+  <link rel="stylesheet" href="news.css">
+  <link rel="stylesheet" href="launch.css?v=2">
   <link rel="icon" type="image/png" href="ISSSSSSSAAAA.png">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
@@ -15,22 +17,59 @@
 <body>
   <div id="nav-placeholder"></div>
 
-  <div class="page-hero">
-    <div class="hero-media-slideshow" data-hero-media></div>
-    <div class="page-hero-overlay"></div>
+  <div class="launch-state" id="launch-loading">
     <div class="container">
-      <p class="eyebrow">LAUNCH CALENDAR</p>
-      <h1>Upcoming<br>Launches.</h1>
-      <p>View all scheduled launches and deployment dates for ISA missions.</p>
+      <div class="launch-spinner"></div>
+      <p>Loading launch…</p>
     </div>
   </div>
 
-  <section class="section-launches">
+  <div class="launch-state" id="launch-notfound" style="display:none">
     <div class="container">
-      <div class="launches-grid" id="launches-list"></div>
-      <div class="launches-empty" id="launches-empty" style="display:none">No launches scheduled yet.</div>
+      <p class="eyebrow">LAUNCH CALENDAR</p>
+      <h1>Launch not found.</h1>
+      <p>This launch may have been removed, or the link is incorrect.</p>
+      <a href="launches.html" class="btn-outline">← Back to launches</a>
     </div>
-  </section>
+  </div>
+
+  <div id="launch-detail" style="display:none">
+    <div class="launch-hero" id="launch-hero">
+      <img class="launch-hero-bg-img" id="launch-hero-img" alt="">
+      <video class="launch-hero-bg-video" id="launch-hero-video" muted loop playsinline preload="auto"></video>
+      <div class="launch-hero-overlay"></div>
+      <div class="container launch-hero-inner">
+        <div class="launch-meta" id="launch-detail-meta"></div>
+        <h1 id="launch-detail-title"></h1>
+        <div class="launch-hero-sub">
+          <span id="launch-detail-datebig"></span>
+          <span id="launch-detail-time"></span>
+        </div>
+        <div class="video-controls" id="launch-video-controls">
+          <button class="video-btn" id="video-mute-btn" type="button" aria-label="Toggle mute">
+            <svg class="icon-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            <svg class="icon-sound" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+          <button class="video-btn" id="video-play-btn" type="button" aria-label="Toggle play/pause">
+            <svg class="icon-pause" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <svg class="icon-play" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <section class="section-launch-detail">
+      <div class="container launch-detail-grid">
+        <div class="launch-detail-main">
+          <div class="news-body-text" id="launch-detail-body"></div>
+        </div>
+
+        <aside class="launch-detail-side">
+          <a href="launchshare/index.html" class="btn-white launch-ls-cta" id="launch-ls-cta" style="display:none">Book this Launchshare slot →</a>
+        </aside>
+      </div>
+    </section>
+  </div>
 
   <div id="footer-placeholder"></div>
 
@@ -43,6 +82,21 @@
       return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
+    const BRANCH_PALETTE = [
+      { bg: 'rgba(91,110,245,0.14)',  fg: '#5b6ef5' },
+      { bg: 'rgba(45,212,191,0.14)',  fg: '#2dd4bf' },
+      { bg: 'rgba(240,168,48,0.14)',  fg: '#f0a830' },
+      { bg: 'rgba(226,107,245,0.14)', fg: '#e26bf5' },
+      { bg: 'rgba(62,207,142,0.14)',  fg: '#3ecf8e' },
+      { bg: 'rgba(224,85,85,0.14)',   fg: '#e05555' },
+    ];
+    function branchColor(branch) {
+      const s = String(branch || '');
+      let hash = 0;
+      for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+      return BRANCH_PALETTE[hash % BRANCH_PALETTE.length];
+    }
+
     function statusClass(s) {
       const map = { scheduled:'launch-status-scheduled', upcoming:'launch-status-upcoming',
                     delayed:'launch-status-delayed', 'in-progress':'launch-status-in-progress',
@@ -52,51 +106,35 @@
 
     function statusLabel(s) {
       const map = { 'in-progress': 'In Progress' };
-      return map[s] || s;
+      if (map[s]) return map[s];
+      s = String(s || '');
+      return s.charAt(0).toUpperCase() + s.slice(1);
     }
 
-    // A launch is only ever "completed" or "scrubbed" because the admin said so.
-    // Everything else flips from upcoming to in-progress on its own once the
-    // launch time passes, so the site never has to be re-saved to reflect it.
-    /** Parse free-text launch dates: ISO, "Q1 2027", "2027", "H1 2027", "NET Q3 2028", etc. */
+    /** Parse free-text launch dates: ISO, "Q1 2027", "2027", "H1 2027", etc. */
     function parseFlexibleLaunchDate(raw) {
-      if (!raw) return { sortKey: null, isExact: false, day: '', month: '', year: '', label: '' };
+      if (!raw) return { sortKey: null, isExact: false, label: '' };
       const s = String(raw).trim();
       const d = new Date(s);
       if (!isNaN(d.getTime()) && /^\d{4}/.test(s) && (s.includes('-') || s.includes('T') || s.length >= 10)) {
-        return {
-          sortKey: d.getTime(),
-          isExact: /T|\d{1,2}:\d{2}/.test(s) || s.length >= 10,
-          day: String(d.getDate()),
-          month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
-          year: String(d.getFullYear()),
-          label: s
-        };
+        return { sortKey: d.getTime(), isExact: /T|\d{1,2}:\d{2}/.test(s) || s.length >= 10, label: s };
       }
       let m = s.match(/^(?:NET\s+)?(\d{4})$/i);
-      if (m) {
-        const y = +m[1];
-        return { sortKey: Date.UTC(y, 0, 1), isExact: false, day: String(y), month: '', year: '', label: s };
-      }
+      if (m) return { sortKey: Date.UTC(+m[1], 0, 1), isExact: false, label: s };
       m = s.match(/^(?:NET\s+)?(?:Q([1-4])\s*(\d{4})|(\d{4})\s*Q([1-4])|Q([1-4]))$/i);
       if (m) {
         const q = +(m[1] || m[4] || m[5]);
         const y = +(m[2] || m[3] || new Date().getUTCFullYear());
-        return { sortKey: Date.UTC(y, (q - 1) * 3, 1), isExact: false, day: 'Q' + q, month: '', year: String(y), label: s };
+        return { sortKey: Date.UTC(y, (q - 1) * 3, 1), isExact: false, label: s };
       }
       m = s.match(/^(?:NET\s+)?H([12])\s*(\d{4})$/i);
-      if (m) {
-        const h = +m[1], y = +m[2];
-        return { sortKey: Date.UTC(y, h === 1 ? 0 : 6, 1), isExact: false, day: 'H' + h, month: '', year: String(y), label: s };
-      }
-      // Fallback: show the whole string in the badge
-      return { sortKey: null, isExact: false, day: s, month: '', year: '', label: s };
+      if (m) return { sortKey: Date.UTC(+m[2], +m[1] === 1 ? 0 : 6, 1), isExact: false, label: s };
+      return { sortKey: null, isExact: false, label: s };
     }
 
     function liveStatus(l) {
       if (l.status === 'completed' || l.status === 'scrubbed') return l.status;
       const parsed = parseFlexibleLaunchDate(l.date);
-      // Only exact timestamps auto-flip to in-progress
       if (parsed.isExact && parsed.sortKey != null && Date.now() >= parsed.sortKey) return 'in-progress';
       return l.status || 'upcoming';
     }
@@ -111,6 +149,15 @@
       const tz = Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(start)
         .find(p => p.type === 'timeZoneName')?.value || '';
       return `${startTime}${tz ? ' ' + tz : ''}`;
+    }
+
+    function fullDateStr(dateIso) {
+      if (!dateIso) return '';
+      const parsed = parseFlexibleLaunchDate(dateIso);
+      if (!parsed.isExact) return parsed.label || String(dateIso);
+      const d = new Date(parsed.sortKey);
+      if (isNaN(d.getTime())) return String(dateIso);
+      return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     }
 
     function pad2(n) { return String(n).padStart(2, '0'); }
@@ -134,7 +181,6 @@
       document.querySelectorAll('[data-countdown]').forEach(el => {
         const str = countdownStr(el.dataset.countdown);
         if (str) el.textContent = str;
-        // once T+ hits, flip the badge from "upcoming" styling to "in progress"
         if (str && str.startsWith('T+') && !el.classList.contains('launch-status-in-progress')) {
           el.classList.remove('launch-status-scheduled', 'launch-status-upcoming');
           el.classList.add('launch-status-in-progress');
@@ -143,98 +189,96 @@
     }
     setInterval(updateCountdowns, 1000);
 
-    let _launches = [];
-
-    // Sort client-side rather than trusting the server's ORDER BY: the
-    // "date" column has held a mix of formats/blanks over time, so a plain
-    // SQL sort can put an undated or oddly-formatted launch in the middle
-    // of the list. Parsing here guarantees a true chronological order and
-    // always pushes launches with no valid date to the very end.
-    //
-    // Completed/scrubbed launches are also kept out of the main chronological
-    // run: every upcoming (or in-progress) launch is shown first, soonest
-    // first, and only after those does the completed/scrubbed history follow,
-    // most recently completed first.
-    function sortLaunchesByDate(launches) {
-      const isFinished = (l) => {
-        const s = liveStatus(l);
-        return s === 'completed' || s === 'scrubbed';
+    function setupHeroVideo(v, hero) {
+      const muteBtn = document.getElementById('video-mute-btn');
+      const playBtn = document.getElementById('video-play-btn');
+      const sync = () => {
+        muteBtn.querySelector('.icon-muted').style.display = v.muted ? '' : 'none';
+        muteBtn.querySelector('.icon-sound').style.display = v.muted ? 'none' : '';
+        playBtn.querySelector('.icon-pause').style.display = v.paused ? 'none' : '';
+        playBtn.querySelector('.icon-play').style.display = v.paused ? '' : 'none';
       };
-
-      const upcoming = launches.filter((l) => !isFinished(l));
-      const finished = launches.filter(isFinished);
-
-      upcoming.sort((a, b) => {
-        const ta = a.date ? (parseFlexibleLaunchDate(a.date).sortKey ?? NaN) : NaN;
-        const tb = b.date ? (parseFlexibleLaunchDate(b.date).sortKey ?? NaN) : NaN;
-        return (isNaN(ta) ? Infinity : ta) - (isNaN(tb) ? Infinity : tb);
-      });
-
-      finished.sort((a, b) => {
-        const ta = a.date ? (parseFlexibleLaunchDate(a.date).sortKey ?? -Infinity) : -Infinity;
-        const tb = b.date ? (parseFlexibleLaunchDate(b.date).sortKey ?? -Infinity) : -Infinity;
-        return tb - ta;
-      });
-
-      return [...upcoming, ...finished];
+      v.muted = true;
+      v.addEventListener('canplay', () => { v.play().catch(() => {}); }, { once: true });
+      v.addEventListener('playing', () => {
+        v.classList.add('is-ready');
+        hero.classList.add('has-video-ready');
+        sync();
+      }, { once: true });
+      ['play', 'pause', 'volumechange'].forEach(ev => v.addEventListener(ev, sync));
+      muteBtn.addEventListener('click', () => { v.muted = !v.muted; });
+      playBtn.addEventListener('click', () => { if (v.paused) v.play().catch(() => {}); else v.pause(); });
+      sync();
     }
 
-    fetch(`${SB_URL}/rest/v1/launches?order=date`, {
-      headers: { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}` }
-    })
-      .then(r => r.json())
-      .then(launches => {
-        const listEl  = document.getElementById('launches-list');
-        const emptyEl = document.getElementById('launches-empty');
-        const published = sortLaunchesByDate((Array.isArray(launches) ? launches : []).filter(l => l.published));
+    function showNotFound() {
+      document.getElementById('launch-loading').style.display = 'none';
+      document.getElementById('launch-notfound').style.display = 'block';
+    }
 
-        if (!published.length) { emptyEl.style.display = 'block'; return; }
-        _launches = published;
+    const id = new URLSearchParams(window.location.search).get('id');
 
-        const newIds = isaGetNewIds('launches', published.map(l => l.id));
-
-        listEl.innerHTML = published.map((l, i) => {
-          const parsed  = parseFlexibleLaunchDate(l.date);
-          const hasDate = !!(l.date && String(l.date).trim());
-          const day     = parsed.day;
-          const month   = parsed.month;
-          const year    = parsed.year;
-          const timeStr = timeRangeStr(l.date);
-
-          const eff = liveStatus(l);
-          const cd = (eff !== 'completed' && eff !== 'scrubbed') ? countdownStr(l.date) : null;
-
-          return `
-          <a class="launch-card reveal-target" href="launch.html?id=${encodeURIComponent(l.id)}" data-launch="${i}">
-            ${newIds.has(Number(l.id)) ? '<span class="isa-new-badge">New</span>' : ''}
-            ${l.image ? `<div class="launch-card-image" style="background-image:url('${escHtml(l.image)}')"></div>` : ''}
-            ${hasDate ? `
-            <div class="launch-card-date">
-              <div class="launch-day">${escHtml(String(day))}</div>
-              <div class="launch-month-year">
-                ${month ? `<span class="launch-month">${escHtml(month)}</span>` : ''}
-                ${year ? `<span class="launch-year">${escHtml(String(year))}</span>` : ''}
-              </div>
-            </div>` : ''}
-            <div class="launch-card-body">
-              <div class="launch-meta">
-                ${cd
-                  ? `<span class="launch-status ${statusClass(eff)}" data-countdown="${escHtml(l.date)}">${cd}</span>`
-                  : `<span class="launch-status ${statusClass(eff)}">${escHtml(statusLabel(eff) || 'scheduled')}</span>`}
-                ${l.mission_id ? `<span class="launch-mission-badge">${escHtml(String(l.mission_id))}</span>` : ''}
-              </div>
-              <h3 class="launch-title">${mdInline(l.name) || 'Unnamed Launch'}</h3>
-              ${timeStr ? `<p class="launch-time">${escHtml(timeStr)}</p>` : ''}
-              ${l.description ? `<p class="launch-desc">${escHtml(mdToPlain(l.description))}</p>` : ''}
-              <span class="launch-read">Details →</span>
-            </div>
-          </a>`;
-        }).join('');
+    if (!id) {
+      showNotFound();
+    } else {
+      fetch(`${SB_URL}/rest/v1/launches?id=eq.${encodeURIComponent(id)}&select=*`, {
+        headers: { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}` }
       })
-      .catch(err => {
-        console.error('launches error:', err);
-        document.getElementById('launches-empty').style.display = 'block';
-      });
+        .then(r => r.json())
+        .then(rows => {
+          const l = Array.isArray(rows) ? rows[0] : null;
+          if (!l || !l.published) { showNotFound(); return; }
+          renderLaunch(l);
+        })
+        .catch(err => {
+          console.error('launch error:', err);
+          showNotFound();
+        });
+    }
+
+    function renderLaunch(l) {
+      document.title = `${mdToPlain(l.name) || 'Launch'} — ISA`;
+
+      const eff = liveStatus(l);
+      const cd = (eff !== 'completed' && eff !== 'scrubbed') ? countdownStr(l.date) : null;
+
+      const branchColorObj = l.branch ? branchColor(l.branch) : null;
+      const manualTags = (l.tags && Array.isArray(l.tags)) ? l.tags : [];
+
+      document.getElementById('launch-detail-meta').innerHTML =
+        `${cd
+            ? `<span class="launch-status ${statusClass(eff)}" data-countdown="${escHtml(l.date)}">${cd}</span>`
+            : `<span class="launch-status ${statusClass(eff)}">${escHtml(statusLabel(eff) || 'scheduled')}</span>`}
+         ${l.mission_id ? `<span class="launch-mission-badge">${escHtml(String(l.mission_id))}</span>` : ''}
+         ${l.launchshare ? `<span class="launch-launchshare-badge">Launchshare</span>` : ''}
+         ${branchColorObj ? `<span class="branch-tag" style="background:${branchColorObj.bg};color:${branchColorObj.fg}">${escHtml(l.branch)}</span>` : ''}
+         ${l.orbit ? `<span class="isa-tag">${escHtml(l.orbit)}</span>` : ''}
+         ${manualTags.map(t => `<span class="isa-tag">${escHtml(String(t))}</span>`).join('')}`;
+
+      document.getElementById('launch-detail-title').innerHTML = mdInline(l.name) || 'Unnamed Launch';
+      document.getElementById('launch-detail-datebig').textContent = fullDateStr(l.date);
+      document.getElementById('launch-detail-time').textContent = timeRangeStr(l.date);
+
+      document.getElementById('launch-detail-body').innerHTML = mdToHtml(l.description) || '<p>No further details yet.</p>';
+
+      const hero = document.getElementById('launch-hero');
+      const heroImage = l.image || 'https://images.unsplash.com/photo-1516849841032-87cbac4d88f7?q=80&w=1800&auto=format&fit=crop';
+      document.getElementById('launch-hero-img').src = heroImage;
+      hero.classList.add('has-image');
+
+      if (l.video) {
+        const heroVideo = document.getElementById('launch-hero-video');
+        setupHeroVideo(heroVideo, hero);
+        heroVideo.src = l.video;
+      }
+
+      if (l.launchshare) {
+        document.getElementById('launch-ls-cta').style.display = 'inline-flex';
+      }
+
+      document.getElementById('launch-loading').style.display = 'none';
+      document.getElementById('launch-detail').style.display = 'block';
+    }
   </script>
 </body>
 </html>
