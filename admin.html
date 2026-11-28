@@ -362,8 +362,8 @@ async function sbFetch(table, method='GET', body=null, filters='') {
 
 function sortLaunchesByDate(launches) {
   return [...launches].sort((a, b) => {
-    const ta = a.date ? new Date(a.date).getTime() : NaN;
-    const tb = b.date ? new Date(b.date).getTime() : NaN;
+    const ta = a.date ? (parseFlexibleLaunchDate(a.date).sortKey ?? NaN) : NaN;
+    const tb = b.date ? (parseFlexibleLaunchDate(b.date).sortKey ?? NaN) : NaN;
     return (isNaN(ta) ? Infinity : ta) - (isNaN(tb) ? Infinity : tb);
   });
 }
@@ -690,7 +690,7 @@ function pageLaunches() {
           ${l.home_featured && homeCandidates().includes(l) ? '<span class="badge badge-home">🏠 On home</span>' : ''}
           ${l.launchshare ? '<a href="/launchshare/" target="_blank" class="badge badge-launchshare" style="text-decoration:none" title="Open the Launchshare page">Launchshare ↗</a>' : ''}
         </div>
-        <div class="item-meta">${l.orbit} · ${dateLabel}${l.date ? ' UTC' : ''}${l.branch ? ' · ' + l.branch : ''}${l.mission_id ? ' · Mission: ' + l.mission_id : ''}${l.launchshare && l.launchshare_volume ? ' · ' + l.launchshare_volume + ' blocks' : ''}</div>
+        <div class="item-meta">${l.orbit} · ${dateLabel}${l.date && parseFlexibleLaunchDate(l.date).isExact ? ' UTC' : ''}${l.branch ? ' · ' + l.branch : ''}${l.mission_id ? ' · Mission: ' + l.mission_id : ''}${l.launchshare && l.launchshare_volume ? ' · ' + l.launchshare_volume + ' blocks' : ''}</div>
         <div class="item-desc">${esc(mdToPlain(l.description))}</div>
       </div>
       <div class="item-actions">
@@ -1067,7 +1067,7 @@ function arr(id) { return g(id).split(',').map(s=>s.trim()).filter(Boolean); }
 function toUTCDatetimeInput(iso) {
   if (!iso) return '';
   const d = new Date(iso);
-  if (isNaN(d.getTime())) return '';
+  if (isNaN(d.getTime())) return String(iso); // free-text like "Q1 2027" — show as-is
   const pad = n => String(n).padStart(2, '0');
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
@@ -1077,22 +1077,78 @@ function fromUTCDatetimeInput(value) {
   return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** Accept free-text launch dates: full ISO, "2027", "Q1 2027", "Q2", "NET 2027", etc.
+ *  Returns { sortKey: number|null, isExact: boolean, display: string }.
+ */
+function parseFlexibleLaunchDate(raw) {
+  if (!raw) return { sortKey: null, isExact: false, display: '' };
+  const s = String(raw).trim();
+  // Exact datetime / date
+  const d = new Date(s);
+  if (!isNaN(d.getTime()) && /^\d{4}/.test(s)) {
+    return { sortKey: d.getTime(), isExact: /T|\d{1,2}:\d{2}/.test(s) || s.length >= 10, display: s };
+  }
+  // Year only: 2027
+  let m = s.match(/^(?:NET\s+)?(\d{4})$/i);
+  if (m) {
+    const y = +m[1];
+    return { sortKey: Date.UTC(y, 0, 1), isExact: false, display: s };
+  }
+  // Quarter: Q1 2027, Q2, 2027 Q3, NET Q4 2026
+  m = s.match(/^(?:NET\s+)?(?:Q([1-4])\s*(\d{4})|(\d{4})\s*Q([1-4])|Q([1-4]))$/i);
+  if (m) {
+    const q = +(m[1] || m[4] || m[5]);
+    const y = +(m[2] || m[3] || new Date().getUTCFullYear());
+    const month = (q - 1) * 3; // Q1=0, Q2=3, …
+    return { sortKey: Date.UTC(y, month, 1), isExact: false, display: s };
+  }
+  // Half-year: H1 2027
+  m = s.match(/^(?:NET\s+)?H([12])\s*(\d{4})$/i);
+  if (m) {
+    const h = +m[1], y = +m[2];
+    return { sortKey: Date.UTC(y, h === 1 ? 0 : 6, 1), isExact: false, display: s };
+  }
+  // Fallback: keep string, no reliable sort
+  return { sortKey: null, isExact: false, display: s };
+}
+
+/** Normalize what we store: keep free-text as typed; convert clear datetimes to ISO. */
+function normalizeLaunchDate(value) {
+  if (!value) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  // datetime-local style (YYYY-MM-DDTHH:MM) → ISO
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
+    const iso = fromUTCDatetimeInput(s.slice(0, 16));
+    if (iso) return iso;
+  }
+  // Full ISO already
+  const d = new Date(s);
+  if (!isNaN(d.getTime()) && /^\d{4}-\d{2}-\d{2}/.test(s) && s.includes('T')) return d.toISOString();
+  // Free text (Q1 2027, 2027, …) — store as entered
+  return s;
+}
+
 const LAUNCH_OPEN_WINDOW_MS = 2 * 60 * 60 * 1000;
 function computeLaunchStatus(l) {
   if (!l) return 'upcoming';
   if (l.status === 'completed') return 'completed';
   if (!l.date) return 'upcoming';
-  const launchTime = new Date(l.date).getTime();
-  if (isNaN(launchTime)) return 'upcoming';
+  const parsed = parseFlexibleLaunchDate(l.date);
+  if (parsed.sortKey == null) return 'upcoming';
+  // Only exact times can become open / in-progress
+  if (!parsed.isExact) return 'upcoming';
   const now = Date.now();
-  if (now >= launchTime) return 'in-progress';
-  if (launchTime - now <= LAUNCH_OPEN_WINDOW_MS) return 'open';
+  if (now >= parsed.sortKey) return 'in-progress';
+  if (parsed.sortKey - now <= LAUNCH_OPEN_WINDOW_MS) return 'open';
   return 'upcoming';
 }
-function formatLaunchListDate(dateIso) {
-  if (!dateIso) return 'No date';
-  const d = new Date(dateIso);
-  if (isNaN(d.getTime())) return 'No date';
+function formatLaunchListDate(dateVal) {
+  if (!dateVal) return 'No date';
+  const parsed = parseFlexibleLaunchDate(dateVal);
+  if (!parsed.isExact) return parsed.display || String(dateVal);
+  const d = new Date(parsed.sortKey);
+  if (isNaN(d.getTime())) return String(dateVal);
   return d.toLocaleString(undefined, { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
 }
 
@@ -1124,8 +1180,8 @@ function buildForm(type, item) {
     ${field('name','Mission Name',v('name'))}
     <div class="form-row-2">${field('mission_id','Mission ID (optional)',v('mission_id'),'Optional — ID of the Mission this launch belongs to')}${sel('orbit','Orbit',v('orbit','LEO'),['LEO','MEO','GEO','SSO','HEO'])}</div>
     ${field('branch','Branch',v('branch'),'e.g. Launch Systems — colors the badge on the launch page automatically')}
-    ${field('date','Launch Time (UTC)',toUTCDatetimeInput(v('date')),'UTC time','datetime-local')}
-    <div class="form-hint">Status (Open / Upcoming / In Progress) is set automatically based on this time. Once the launch time passes it shows as "In Progress" on the site — use the Finish button on the launch card to mark it Completed.</div>
+    ${field('date','Launch date / NET',toUTCDatetimeInput(v('date')),'Full UTC time (2026-11-28T14:00), or flexible: 2027, Q1 2027, Q2, H1 2027, NET Q3 2028…')}
+    <div class="form-hint">Use a precise UTC time for auto Open / In Progress status. Or type a quarter/year (e.g. Q1 2027, 2027) — those stay Upcoming until you mark the launch Finished. Status is automatic from the time when exact; use the Finish button to mark Completed.</div>
     ${field('tags','Tags',Array.isArray(v('tags'))?v('tags',[]).join(', '):v('tags'),'Comma-separated, e.g. LEO, Rideshare. Shown as small badges on the site')}
     ${ta('description','Description',v('description'))}
     ${imgField('image','Image',v('image'))}
@@ -1195,7 +1251,7 @@ function getForm(type) {
   if (type==='programs') return { id:g('id'),name:g('name'),division:g('division'),status:g('status'),description:g('description'),tags:arr('tags'),image:g('image') };
   if (type==='careers') return { id:g('id'),title:g('title'),program:g('program'),type:g('type'),description:g('description'),skills:arr('skills') };
   if (type==='launches') {
-    const launchDate = fromUTCDatetimeInput(g('date'));
+    const launchDate = normalizeLaunchDate(g('date'));
     const existing = editId ? data.launches.find(x=>x.id===editId) : null;
     const status = (existing && existing.status === 'completed')
       ? 'completed'
