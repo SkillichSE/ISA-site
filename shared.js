@@ -180,9 +180,41 @@ function navLaunchStatusClass(s) {
 
 function navPad2(n) { return String(n).padStart(2, '0'); }
 
+/** Parse free-text launch dates: ISO, "Q1 2027", "2027", "H1 2027", etc. */
+function navParseFlexibleDate(raw) {
+  if (!raw) return { sortKey: null, isExact: false, label: '' };
+  const s = String(raw).trim();
+  const d = new Date(s);
+  if (!isNaN(d.getTime()) && /^\d{4}/.test(s) && (s.includes('-') || s.includes('T') || s.length >= 10)) {
+    return { sortKey: d.getTime(), isExact: /T|\d{1,2}:\d{2}/.test(s) || s.length >= 10, label: s };
+  }
+  let m = s.match(/^(?:NET\s+)?(\d{4})$/i);
+  if (m) return { sortKey: Date.UTC(+m[1], 0, 1), isExact: false, label: s };
+  m = s.match(/^(?:NET\s+)?(?:Q([1-4])\s*(\d{4})|(\d{4})\s*Q([1-4])|Q([1-4]))$/i);
+  if (m) {
+    const q = +(m[1] || m[4] || m[5]);
+    const y = +(m[2] || m[3] || new Date().getUTCFullYear());
+    return { sortKey: Date.UTC(y, (q - 1) * 3, 1), isExact: false, label: s };
+  }
+  m = s.match(/^(?:NET\s+)?H([12])\s*(\d{4})$/i);
+  if (m) return { sortKey: Date.UTC(+m[2], +m[1] === 1 ? 0 : 6, 1), isExact: false, label: s };
+  return { sortKey: null, isExact: false, label: s };
+}
+
+function navFormatDateLabel(raw) {
+  const parsed = navParseFlexibleDate(raw);
+  if (!parsed.label && !raw) return 'TBD';
+  if (!parsed.isExact) return parsed.label || String(raw);
+  const d = new Date(parsed.sortKey);
+  if (isNaN(d.getTime())) return parsed.label || String(raw);
+  return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
 function navCountdownStr(dateIso) {
   if (!dateIso) return null;
-  const target = new Date(dateIso).getTime();
+  const parsed = navParseFlexibleDate(dateIso);
+  if (!parsed.isExact || parsed.sortKey == null) return null;
+  const target = parsed.sortKey;
   if (isNaN(target)) return null;
   const diffMs = target - Date.now();
   const sign = diffMs >= 0 ? 'T-' : 'T+';
@@ -216,20 +248,24 @@ function renderNavLaunches(listEl, launches) {
   }
   setNavLaunchesVisible(listEl, true);
   listEl.innerHTML = launches.map(l => {
-    const date = l.date ? new Date(l.date) : null;
-    const dateStr = date ? date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'TBD';
-    let timeStr = date ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const parsed = navParseFlexibleDate(l.date);
+    const dateStr = navFormatDateLabel(l.date);
+    let timeStr = '';
     let tzStr = '';
-    if (date) {
-      try {
-        tzStr = Intl.DateTimeFormat('en-US', { timeZoneName: 'long' }).formatToParts(date)
-          .find(p => p.type === 'timeZoneName')?.value || '';
-      } catch { tzStr = ''; }
+    if (parsed.isExact && parsed.sortKey != null) {
+      const date = new Date(parsed.sortKey);
+      if (!isNaN(date.getTime())) {
+        timeStr = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+        try {
+          tzStr = Intl.DateTimeFormat('en-US', { timeZoneName: 'long' }).formatToParts(date)
+            .find(p => p.type === 'timeZoneName')?.value || '';
+        } catch { tzStr = ''; }
+      }
     }
     const glyph = l.image
       ? `<span class="nav-launch-glyph nav-launch-glyph-img" style="background-image:url('${navEscHtml(l.image)}')"></span>`
       : `<span class="nav-launch-glyph">🚀</span>`;
-    const msLeft = l.date ? new Date(l.date).getTime() - Date.now() : NaN;
+    const msLeft = (parsed.isExact && parsed.sortKey != null) ? parsed.sortKey - Date.now() : NaN;
     const soon = !isNaN(msLeft) && msLeft >= 0 && msLeft < 86400000;
     const cd = ((l.status === 'scheduled' || l.status === 'upcoming') && soon) ? navCountdownStr(l.date) : null;
     const showBadge = cd || (l.status && !['scheduled', 'upcoming'].includes(l.status));
@@ -239,7 +275,7 @@ function renderNavLaunches(listEl, launches) {
         ${glyph}
         <span class="nav-launch-info">
           <span class="nav-launch-name">${navEscHtml(l.name || 'Unnamed Launch')}</span>
-          <span class="nav-launch-date">${dateStr}${timeStr ? ` ${timeStr}` : ''}</span>
+          <span class="nav-launch-date">${navEscHtml(dateStr)}${timeStr ? ` ${timeStr}` : ''}</span>
           ${tzStr ? `<span class="nav-launch-tz">${navEscHtml(tzStr)}</span>` : ''}
         </span>
         ${cd
@@ -251,12 +287,24 @@ function renderNavLaunches(listEl, launches) {
 
 async function loadNavLaunches(listEl) {
   try {
-    const nowIso = new Date().toISOString();
-    const url = `${LAUNCH_SB_URL}/rest/v1/launches?select=id,name,status,date,image&published=eq.true&date=gte.${encodeURIComponent(nowIso)}&order=date.asc&limit=${NAV_LAUNCHES_LIMIT}`;
+    // No server-side date filter — date may be free text like "Q1 2027".
+    // Filter completed/scrubbed and past exact times on the client.
+    const url = `${LAUNCH_SB_URL}/rest/v1/launches?select=id,name,status,date,image&published=eq.true&order=date.asc&limit=50`;
     const res = await fetch(url, { headers: { apikey: LAUNCH_SB_KEY, Authorization: `Bearer ${LAUNCH_SB_KEY}` } });
     if (!res.ok) throw new Error(`API ${res.status}`);
-    const launches = await res.json();
-    renderNavLaunches(listEl, Array.isArray(launches) ? launches : []);
+    const all = await res.json();
+    const now = Date.now();
+    const upcoming = (Array.isArray(all) ? all : []).filter(l => {
+      if (l.status === 'completed' || l.status === 'scrubbed') return false;
+      const p = navParseFlexibleDate(l.date);
+      if (p.isExact && p.sortKey != null && p.sortKey < now) return false;
+      return true;
+    }).sort((a, b) => {
+      const ta = navParseFlexibleDate(a.date).sortKey ?? Infinity;
+      const tb = navParseFlexibleDate(b.date).sortKey ?? Infinity;
+      return ta - tb;
+    }).slice(0, typeof NAV_LAUNCHES_LIMIT === 'number' ? NAV_LAUNCHES_LIMIT : 5);
+    renderNavLaunches(listEl, upcoming);
   } catch (e) {
     console.warn('nav launches failed to load', e);
     listEl.innerHTML = '';
