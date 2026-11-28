@@ -58,16 +58,54 @@
     // A launch is only ever "completed" or "scrubbed" because the admin said so.
     // Everything else flips from upcoming to in-progress on its own once the
     // launch time passes, so the site never has to be re-saved to reflect it.
+    /** Parse free-text launch dates: ISO, "Q1 2027", "2027", "H1 2027", "NET Q3 2028", etc. */
+    function parseFlexibleLaunchDate(raw) {
+      if (!raw) return { sortKey: null, isExact: false, day: '', month: '', year: '', label: '' };
+      const s = String(raw).trim();
+      const d = new Date(s);
+      if (!isNaN(d.getTime()) && /^\d{4}/.test(s) && (s.includes('-') || s.includes('T') || s.length >= 10)) {
+        return {
+          sortKey: d.getTime(),
+          isExact: /T|\d{1,2}:\d{2}/.test(s) || s.length >= 10,
+          day: String(d.getDate()),
+          month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+          year: String(d.getFullYear()),
+          label: s
+        };
+      }
+      let m = s.match(/^(?:NET\s+)?(\d{4})$/i);
+      if (m) {
+        const y = +m[1];
+        return { sortKey: Date.UTC(y, 0, 1), isExact: false, day: String(y), month: '', year: '', label: s };
+      }
+      m = s.match(/^(?:NET\s+)?(?:Q([1-4])\s*(\d{4})|(\d{4})\s*Q([1-4])|Q([1-4]))$/i);
+      if (m) {
+        const q = +(m[1] || m[4] || m[5]);
+        const y = +(m[2] || m[3] || new Date().getUTCFullYear());
+        return { sortKey: Date.UTC(y, (q - 1) * 3, 1), isExact: false, day: 'Q' + q, month: '', year: String(y), label: s };
+      }
+      m = s.match(/^(?:NET\s+)?H([12])\s*(\d{4})$/i);
+      if (m) {
+        const h = +m[1], y = +m[2];
+        return { sortKey: Date.UTC(y, h === 1 ? 0 : 6, 1), isExact: false, day: 'H' + h, month: '', year: String(y), label: s };
+      }
+      // Fallback: show the whole string in the badge
+      return { sortKey: null, isExact: false, day: s, month: '', year: '', label: s };
+    }
+
     function liveStatus(l) {
       if (l.status === 'completed' || l.status === 'scrubbed') return l.status;
-      const t = l.date ? new Date(l.date).getTime() : NaN;
-      if (!isNaN(t) && Date.now() >= t) return 'in-progress';
+      const parsed = parseFlexibleLaunchDate(l.date);
+      // Only exact timestamps auto-flip to in-progress
+      if (parsed.isExact && parsed.sortKey != null && Date.now() >= parsed.sortKey) return 'in-progress';
       return l.status || 'upcoming';
     }
 
     function timeRangeStr(dateIso) {
       if (!dateIso) return '';
-      const start = new Date(dateIso);
+      const parsed = parseFlexibleLaunchDate(dateIso);
+      if (!parsed.isExact || parsed.sortKey == null) return '';
+      const start = new Date(parsed.sortKey);
       if (isNaN(start.getTime())) return '';
       const startTime = start.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
       const tz = Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(start)
@@ -79,7 +117,9 @@
 
     function countdownStr(dateIso) {
       if (!dateIso) return null;
-      const target = new Date(dateIso).getTime();
+      const parsed = parseFlexibleLaunchDate(dateIso);
+      if (!parsed.isExact || parsed.sortKey == null) return null;
+      const target = parsed.sortKey;
       if (isNaN(target)) return null;
       const diffMs = target - Date.now();
       const sign = diffMs >= 0 ? 'T-' : 'T+';
@@ -125,14 +165,14 @@
       const finished = launches.filter(isFinished);
 
       upcoming.sort((a, b) => {
-        const ta = a.date ? new Date(a.date).getTime() : NaN;
-        const tb = b.date ? new Date(b.date).getTime() : NaN;
+        const ta = a.date ? (parseFlexibleLaunchDate(a.date).sortKey ?? NaN) : NaN;
+        const tb = b.date ? (parseFlexibleLaunchDate(b.date).sortKey ?? NaN) : NaN;
         return (isNaN(ta) ? Infinity : ta) - (isNaN(tb) ? Infinity : tb);
       });
 
       finished.sort((a, b) => {
-        const ta = a.date ? new Date(a.date).getTime() : -Infinity;
-        const tb = b.date ? new Date(b.date).getTime() : -Infinity;
+        const ta = a.date ? (parseFlexibleLaunchDate(a.date).sortKey ?? -Infinity) : -Infinity;
+        const tb = b.date ? (parseFlexibleLaunchDate(b.date).sortKey ?? -Infinity) : -Infinity;
         return tb - ta;
       });
 
@@ -154,11 +194,11 @@
         const newIds = isaGetNewIds('launches', published.map(l => l.id));
 
         listEl.innerHTML = published.map((l, i) => {
-          const date    = l.date ? new Date(l.date) : null;
-          const hasDate = !!(date && !isNaN(date.getTime()));
-          const day     = hasDate ? date.getDate() : '';
-          const month   = hasDate ? date.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() : '';
-          const year    = hasDate ? date.getFullYear() : '';
+          const parsed  = parseFlexibleLaunchDate(l.date);
+          const hasDate = !!(l.date && String(l.date).trim());
+          const day     = parsed.day;
+          const month   = parsed.month;
+          const year    = parsed.year;
           const timeStr = timeRangeStr(l.date);
 
           const eff = liveStatus(l);
@@ -170,10 +210,10 @@
             ${l.image ? `<div class="launch-card-image" style="background-image:url('${escHtml(l.image)}')"></div>` : ''}
             ${hasDate ? `
             <div class="launch-card-date">
-              <div class="launch-day">${day}</div>
+              <div class="launch-day">${escHtml(String(day))}</div>
               <div class="launch-month-year">
-                <span class="launch-month">${month}</span>
-                <span class="launch-year">${year}</span>
+                ${month ? `<span class="launch-month">${escHtml(month)}</span>` : ''}
+                ${year ? `<span class="launch-year">${escHtml(String(year))}</span>` : ''}
               </div>
             </div>` : ''}
             <div class="launch-card-body">
