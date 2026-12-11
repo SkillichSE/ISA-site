@@ -118,6 +118,7 @@
     .home-pick-lbl { font-size:12px; font-weight:700; color:var(--text-2); text-transform:uppercase; letter-spacing:.04em; }
     .home-pick select { flex:1; min-width:200px; max-width:420px; background:var(--surface3); border:1px solid var(--border); color:var(--text); border-radius:var(--r-sm); padding:7px 10px; font-family:inherit; font-size:13px; }
     .home-pick-hint { width:100%; font-size:11px; color:var(--text-3); }
+    .home-input { background:var(--surface3); border:1px solid var(--border); color:var(--text); border-radius:var(--r-sm); padding:7px 10px; font-family:inherit; font-size:13px; width:100%; }
     .badge-launchshare { background:rgba(240,168,48,0.15); color:var(--warn); }
 
     .btn-edit { background:var(--surface3); border:1px solid var(--border); color:var(--text-2); border-radius:var(--r-sm); padding:6px 13px; font-family:inherit; font-size:12px; font-weight:500; cursor:pointer; transition:all .15s; }
@@ -460,7 +461,7 @@ function render() {
   if (page==='missions') m.innerHTML = pageMissions();
   else if (page==='programs') m.innerHTML = pagePrograms();
   else if (page==='careers') m.innerHTML = pageCareers();
-  else if (page==='launches') m.innerHTML = pageLaunches();
+  else if (page==='launches') { m.innerHTML = pageLaunches(); hhTypeChanged(); }
   else if (page==='news') m.innerHTML = pageNews();
   else if (page==='site13_updates') m.innerHTML = pageSite13();
   else if (page==='ops_launches') m.innerHTML = pageOpsLaunches();
@@ -621,55 +622,92 @@ async function setHomeLaunch(id) {
   render();
 }
 
+/* ---------- Custom home media (video OR clickable image) ---------- */
+function homeLinkSuggestions() {
+  const fixed = ['/launchshare/', 'hardware.html', 'news.html'];
+  const news = data.news.map(n => 'news.html#' + n.id);
+  return [...fixed, ...news];
+}
+
 function homeHeroPanel() {
   if (data.home_hero_missing) {
-    return `<div class="home-pick"><span class="home-pick-lbl">🎬 Custom home video</span><div class="home-pick-hint">Table home_hero is missing — run scripts/add-home-hero.sql in Supabase, then reload.</div></div>`;
+    return `<div class="home-pick"><span class="home-pick-lbl">🎬 Custom home media</span><div class="home-pick-hint">Table home_hero is missing — run scripts/add-home-hero.sql in Supabase, then reload.</div></div>`;
   }
   const h = data.home_hero || {};
   const on = h.enabled === true;
+  const isImg = h.media_type === 'image';
   return `<div class="home-pick">
-    <span class="home-pick-lbl">🎬 Custom home video (no launch)</span>
+    <span class="home-pick-lbl">🎬 Custom home media (no launch)</span>
     <select id="hh-enabled" style="max-width:260px">
       <option value="false" ${on ? '' : 'selected'}>Off — use launch above</option>
-      <option value="true" ${on ? 'selected' : ''}>On — show this video on home</option>
+      <option value="true" ${on ? 'selected' : ''}>On — show this on home</option>
     </select>
-    <div class="home-pick-hint">When On, this video and title replace the launch on the home page.</div>
+    <select id="hh-type" style="max-width:220px" onchange="hhTypeChanged()">
+      <option value="video" ${isImg ? '' : 'selected'}>🎬 Video</option>
+      <option value="image" ${isImg ? 'selected' : ''}>🖼️ Image (clickable)</option>
+    </select>
+    <div class="home-pick-hint">When On, this media and title replace the launch on the home page.</div>
     <div style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:6px">
-      <input type="text" id="hh-title" placeholder="Title *" value="${esc(h.title || '')}" style="background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:var(--r-sm);padding:7px 10px;font-family:inherit;font-size:13px">
-      <input type="text" id="hh-date" placeholder="Small line above title (optional)" value="${esc(h.date_label || '')}" style="background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:var(--r-sm);padding:7px 10px;font-family:inherit;font-size:13px">
-      <input type="text" id="hh-btn-text" placeholder="Button text (default: WATCH)" value="${esc(h.button_text || '')}" style="background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:var(--r-sm);padding:7px 10px;font-family:inherit;font-size:13px">
-      <input type="url" id="hh-btn-url" placeholder="Button link https://… (empty = no button)" value="${esc(h.button_url || '')}" style="background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:var(--r-sm);padding:7px 10px;font-family:inherit;font-size:13px">
+      <input type="text" id="hh-title" class="home-input" placeholder="Title *" value="${esc(h.title || '')}">
+      <input type="text" id="hh-date" class="home-input" placeholder="Small line above title (optional)" value="${esc(h.date_label || '')}">
+      <input type="text" id="hh-btn-text" class="home-input" placeholder="Button text (default: WATCH)" value="${esc(h.button_text || '')}">
+      <input type="text" id="hh-btn-url" class="home-input" list="hh-links" placeholder="Link: https://… or news.html#my-post" value="${esc(h.button_url || '')}">
     </div>
-    <div style="width:100%;margin-top:6px">${videoField('hh-video', 'Video *', h.video || '')}</div>
-    <div style="width:100%"><label class="home-pick-lbl">Poster image (optional, shown while the video loads)</label>
-      <input type="text" id="hh-image" placeholder="https://…" value="${esc(h.image || '')}" style="width:100%;margin-top:4px;background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:var(--r-sm);padding:7px 10px;font-family:inherit;font-size:13px"></div>
-    <button class="btn-edit" type="button" onclick="saveHomeHero()">Save home video</button>
+    <datalist id="hh-links">${homeLinkSuggestions().map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+    <div class="home-pick-hint" id="hh-link-hint"></div>
+    <div id="hh-video-wrap" style="width:100%;margin-top:6px">${videoField('hh-video', 'Video *', h.video || '')}</div>
+    <div id="hh-image-wrap" style="width:100%;margin-top:6px">${imgField('hh-image', 'Poster image (optional, shown while the video loads)', h.image || '')}</div>
+    <button class="btn-edit" type="button" onclick="saveHomeHero()">Save home media</button>
   </div>`;
+}
+
+function hhTypeChanged() {
+  const typeEl = document.getElementById('hh-type');
+  if (!typeEl) return;
+  const img = typeEl.value === 'image';
+  const vw = document.getElementById('hh-video-wrap');
+  const iw = document.getElementById('hh-image-wrap');
+  const hint = document.getElementById('hh-link-hint');
+  if (vw) vw.style.display = img ? 'none' : '';
+  if (iw) {
+    const lbl = iw.querySelector('label');
+    if (lbl) lbl.textContent = img ? 'Image *' : 'Poster image (optional, shown while the video loads)';
+  }
+  if (hint) hint.textContent = img
+    ? 'Image mode: clicking the image goes to this link. It can be a full URL or a path inside the site, e.g. news.html#my-post. Button text is optional — leave it empty for no separate button.'
+    : 'Video mode: the button (if it has a link) goes here. Can be a full URL or a path inside the site.';
 }
 
 async function saveHomeHero() {
   if (!requireMain()) return;
   const val = id => (document.getElementById(id)?.value || '').trim();
   const enabled = val('hh-enabled') === 'true';
+  const type = val('hh-type') === 'image' ? 'image' : 'video';
   const row = {
     enabled,
+    media_type: type,
     title: val('hh-title') || null,
-    video: val('f-hh-video') || null,
-    image: val('hh-image') || null,
+    video: type === 'video' ? (val('f-hh-video') || null) : null,
+    image: val('f-hh-image') || null,
     date_label: val('hh-date') || null,
     button_text: val('hh-btn-text') || null,
     button_url: val('hh-btn-url') || null,
   };
-  if (row.button_url && !/^https?:\/\//i.test(row.button_url)) { toast('Button link must start with http:// or https://', 'error'); return; }
-  if (enabled && (!row.title || !row.video)) { toast('Title and video are required to turn it on.', 'error'); return; }
+  if (row.button_url && /^\s*(javascript|data|vbscript):/i.test(row.button_url)) {
+    toast('That link type is not allowed.', 'error'); return;
+  }
+  if (enabled && !row.title) { toast('Title is required to turn it on.', 'error'); return; }
+  if (enabled && type === 'video' && !row.video) { toast('A video is required.', 'error'); return; }
+  if (enabled && type === 'image' && !row.image) { toast('An image is required.', 'error'); return; }
   document.getElementById('saving-overlay').classList.remove('hidden');
   try {
     await sbFetch('home_hero', 'PATCH', row, '?id=eq.1');
     data.home_hero = { id: 1, ...row };
     formDirty = false;
-    toast('Home video saved ✓', 'success');
+    toast('Home media saved ✓', 'success');
   } catch(e) {
-    toast('Error: ' + e.message, 'error');
+    const missing = /media_type/i.test(e.message);
+    toast(missing ? 'Column media_type is missing — run scripts/add-home-media-type.sql in Supabase.' : 'Error: ' + e.message, 'error');
   }
   document.getElementById('saving-overlay').classList.add('hidden');
   render();
@@ -1060,7 +1098,7 @@ function mdLink(id) {
 function sel(id, lbl, val, opts) {
   return `<div class="form-row"><label>${lbl}</label><select id="f-${id}">${opts.map(o=>`<option value="${o}"${o===val?' selected':''}>${o}</option>`).join('')}</select></div>`;
 }
-function esc(s) { return s.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
 function g(id) { return (document.getElementById('f-'+id)||{}).value?.trim()||''; }
 function arr(id) { return g(id).split(',').map(s=>s.trim()).filter(Boolean); }
 
