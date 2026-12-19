@@ -480,22 +480,33 @@
         if (decided) return;
         decided = true;
         clearTimeout(guard);
+
+        const isImageOnly = !!(l.custom && (l.media_type === 'image' || (!l.video && l.image)));
+        const hasVideo = !!(l.video && String(l.video).trim());
+
         const hero = document.createElement('header');
-        hero.className = 'launch-hero launch-hero-home has-image';
+        hero.className = 'launch-hero launch-hero-home has-image' + (hasVideo ? '' : ' is-image-only');
         hero.innerHTML = `
           <img class="launch-hero-bg-img" alt="">
-          <video class="launch-hero-bg-video" muted loop playsinline preload="auto"></video>
+          ${hasVideo ? '<video class="launch-hero-bg-video" muted loop playsinline preload="auto"></video>' : ''}
           <div class="launch-hero-overlay"></div>
           <div class="container launch-hero-inner">
             ${(l.dateLabel || fullDateStr(l.date)) ? `<p class="launch-hero-date">${esc(l.dateLabel || fullDateStr(l.date))}</p>` : ''}
             <h1>${(typeof mdInline === 'function' ? mdInline(l.name) : esc(l.name)) || 'Unnamed Launch'}</h1>
             ${(() => {
-              const ext = /^https?:\/\//i.test(l.home_watch_url || '');
-              if (l.custom && !ext) return '';
-              const href = ext ? l.home_watch_url.trim() : 'launch.html?id=' + encodeURIComponent(l.id);
+              const url = (l.home_watch_url || '').trim();
+              const ext = /^https?:\/\//i.test(url);
+              // Image mode: the whole hero (or the button) can link
+              if (isImageOnly) {
+                if (!url) return '';
+                return `<div class="launch-hero-actions"><a href="${esc(url)}" class="btn-hero"${ext ? ' target="_blank" rel="noopener"' : ''}>${esc(l.buttonText || 'WATCH')}</a></div>`;
+              }
+              // Video / normal launch mode
+              if (l.custom && !ext && !url) return '';
+              const href = ext || url ? url : ('launch.html?id=' + encodeURIComponent(l.id));
               return `<div class="launch-hero-actions"><a href="${esc(href)}" class="btn-hero"${ext ? ' target="_blank" rel="noopener"' : ''}>${esc(l.buttonText || 'WATCH')}</a></div>`;
             })()}
-            <div class="video-controls">
+            ${hasVideo ? `<div class="video-controls">
               <button class="video-btn" id="video-mute-btn" type="button" aria-label="Toggle mute">
                 <svg class="icon-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
                 <svg class="icon-sound" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -504,15 +515,29 @@
                 <svg class="icon-pause" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
                 <svg class="icon-play" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
               </button>
-            </div>
+            </div>` : ''}
           </div>`;
         oldHero.replaceWith(hero);
 
-        const video = hero.querySelector('.launch-hero-bg-video');
-        setupVideo(video, hero);
-        video.src = l.video;
         hero.querySelector('.launch-hero-bg-img').src = l.image || FALLBACK_IMAGE;
 
+        if (hasVideo) {
+          const video = hero.querySelector('.launch-hero-bg-video');
+          setupVideo(video, hero);
+          video.src = l.video;
+        } else if (isImageOnly) {
+          // Make the whole image clickable when a link is provided
+          const url = (l.home_watch_url || '').trim();
+          if (url) {
+            hero.style.cursor = 'pointer';
+            hero.addEventListener('click', (e) => {
+              if (e.target.closest('a, button')) return;
+              const ext = /^https?:\/\//i.test(url);
+              if (ext) window.open(url, '_blank', 'noopener');
+              else window.location.href = url;
+            });
+          }
+        }
       }
 
       const launchesReq = fetch(`${SB_URL}/rest/v1/launches?published=eq.true&video=not.is.null&select=*`, { headers: sbHeaders })
@@ -525,17 +550,24 @@
       Promise.all([launchesReq, customReq])
         .then(([rows, customRows]) => {
           const c = Array.isArray(customRows) ? customRows[0] : null;
-          if (c && c.enabled === true && c.video && String(c.video).trim() && c.title && String(c.title).trim()) {
-            show({
-              custom: true,
-              name: c.title,
-              video: c.video,
-              image: c.image,
-              dateLabel: c.date_label,
-              buttonText: c.button_text,
-              home_watch_url: c.button_url,
-            });
-            return;
+          if (c && c.enabled === true && c.title && String(c.title).trim()) {
+            const hasVideo = c.video && String(c.video).trim();
+            const hasImage = c.image && String(c.image).trim();
+            const isImageMode = (c.media_type === 'image') || (!hasVideo && hasImage);
+
+            if (hasVideo || (isImageMode && hasImage)) {
+              show({
+                custom: true,
+                name: c.title,
+                video: hasVideo ? c.video : null,
+                image: c.image,
+                media_type: isImageMode ? 'image' : 'video',
+                dateLabel: c.date_label,
+                buttonText: c.button_text,
+                home_watch_url: c.button_url,
+              });
+              return;
+            }
           }
           const list = (Array.isArray(rows) ? rows : []).filter(l => l.video && String(l.video).trim());
           if (!list.length) { fallback(); return; }
